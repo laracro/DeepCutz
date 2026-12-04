@@ -6352,27 +6352,85 @@ function pick7(r, exclude = new Set()) {
   for (const i of shuffled(r)) { if (!exclude.has(i) && !cats.has(CRATE[i].cat)) { cats.add(CRATE[i].cat); out.push(i); } if (out.length === 7) break; }
   return out;
 }
-// Daily sets follow a rotation: every question is used once before any comes back,
-// and nothing repeats within roughly the last two weeks. Each day still mixes categories.
-const _days = [];
+// Days already served, frozen exactly as players saw them (question texts, in order).
+// Day 6 changed versions mid-day, so its other questions are listed in ALSO_SHOWN.
+const HISTORY = {
+  1: ["A musical interval","A Taylor Swift studio album","A member of BTS","A song on Michael Jackson's album Bad","A song on Kendrick Lamar's To Pimp a Butterfly","A member of the Wu-Tang Clan","A section of John Coltrane's A Love Supreme"],
+  2: ["A song on Michael Jackson's album Bad","A member of the Temptations' “Classic Five” lineup","Anyone who has been a member of the Supremes","Anyone who has been a member of the Chicks (Dixie Chicks)","A track on Daft Punk's album Discovery","A musician from Jamaica","A song with “yellow” in the title"],
+  3: ["Anyone who has been a member of the Jackson 5 / the Jacksons","A musician from Australia","Anyone who has been a member of the Rolling Stones","An OutKast studio album","An Adele studio album","A composer in Russia's “Mighty Handful” (The Five)","A member of the Fugees"],
+  4: ["A song on Michael Jackson's album Thriller","A song on Lauryn Hill's The Miseducation of Lauryn Hill","An artist who performed a James Bond theme","A song with “yellow” in the title","A song that hit #1 on the Billboard Hot 100 in 2010","A Paramore studio album","An artist whose album won the Grammy for Album of the Year"],
+  5: ["An opera by Giuseppe Verdi","A Drake album","A member of Led Zeppelin","A song on Fleetwood Mac's Rumours","A musician from France","A member of the original Carter Family","A song on Billie Eilish's album When We All Fall Asleep, Where Do We Go?"],
+  6: ["One of Elvis Presley's US #1 hits","Anyone who has been a member of the Red Hot Chili Peppers","An AC/DC album","A member of Louis Armstrong's Hot Five","A Bob Marley and the Wailers album on Island Records","A member of the Backstreet Boys","A member of the Temptations' “Classic Five” lineup"],
+  7: ["A member of Talking Heads","A song from Disney's The Lion King (1994)","A Lana Del Rey album","A song with “yellow” in the title","Anyone who has been a member of No Doubt","A song that hit #1 on the Billboard Hot 100 in 2016","A song on Bruce Springsteen's Born in the U.S.A."],
+  8: ["A part of a guitar","A composer of the Baroque era","A song on Amy Winehouse's Back to Black","A member of the “Million Dollar Quartet”","A song that hit #1 on the Billboard Hot 100 in 2010","A song on Taylor Swift's folklore (including bonus track)","A song on Shakira's Laundry Service"],
+  9: ["A Gilbert and Sullivan operetta","A Thelonious Monk composition","A song from Disney's Frozen (2013)","A member of Crosby, Stills, Nash & Young","A member of U2","A song on Dua Lipa's Future Nostalgia","A song on Frank Ocean's Blonde"],
+};
+const ALSO_SHOWN = {
+  6: ["A song with a day of the week in the title","A song on Billie Eilish's album When We All Fall Asleep, Where Do We Go?","A Metallica studio album","A track on Daft Punk's album Discovery","A song on Fleetwood Mac's Rumours","A member of Led Zeppelin","A member of A Tribe Called Quest","A musical by Andrew Lloyd Webber","A member of the gospel group the Clark Sisters","A Led Zeppelin studio album","A member of Black Sabbath's original lineup","A song that hit #1 on the Billboard Hot 100 in 2000","A song on Taylor Swift's 1989 (including deluxe and vault tracks)"],
+};
+
+// Artists and franchises that several questions share. Two questions about the same one
+// never land on the same day, or within TOPIC_GAP days of each other.
+const TOPICS = ["Beatles", "Pink Floyd", "Taylor Swift", "Michael Jackson", "Kendrick Lamar", "Bad Bunny", "Queen", "Nirvana",
+  "Led Zeppelin", "Beyoncé", "Kanye", "Daft Punk", "Radiohead", "Metallica", "Fleetwood Mac", "Miles Davis", "Bob Dylan",
+  "Billie Eilish", "Rihanna", "Adele", "Prince", "ABBA", "Elvis", "Beach Boys", "Supremes", "Temptations", "Jackson 5",
+  "Shakira", "Springsteen", "Guns N' Roses", "AC/DC", "Eagles", "Rolling Stones", "Wu-Tang", "OutKast", "Eminem", "Drake",
+  "Jay-Z", "Coldplay", "U2", "Oasis", "Blur", "Green Day", "Sex Pistols", "Ramones", "Clash", "Spice Girl", "Destiny's Child",
+  "BTS", "Whitney Houston", "Mariah Carey", "Lana Del Rey", "Weeknd", "Dua Lipa", "Harry Styles", "One Direction",
+  "Sabrina Carpenter", "Olivia Rodrigo", "Frank Ocean", "Lauryn Hill", "Fugees", "Marvin Gaye", "Carole King", "Joni Mitchell",
+  "Amy Winehouse", "Bowie", "Madonna", "Lady Gaga", "Ariana Grande", "Puccini", "Mozart", "Verdi", "Wagner", "Tchaikovsky",
+  "Vivaldi", "Coltrane", "Monk", "Kraftwerk", "Black Sabbath", "Chili Peppers", "Foo Fighters", "Linkin Park", "Paramore",
+  "Fall Out Boy", "My Chemical Romance", "blink-182", "Arctic Monkeys", "Shania Twain", "Kacey Musgraves", "Stapleton",
+  "Morgan Wallen", "Bob Marley", "B.I.G.", "2Pac", "Lloyd Webber", "Sondheim", "Disney", "Hamilton", "Billboard", "Grammy",
+  "Bond", "Bollywood", "Brubeck", "Robert Johnson", "Hendrix", "Genesis", "Velvet Underground", "Grateful Dead", "Carter"];
+const TOPIC_GAP = 5;
+const _topicRe = TOPICS.map(t => [t, new RegExp("(^|[^\\p{L}])" + t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "($|[^\\p{L}])", "u")]);
+const topicOf = i => (CRATE[i]._topic ??= (_topicRe.find(([, re]) => re.test(CRATE[i].q)) || [null])[0]);
+const QINDEX = new Map(CRATE.map((p, i) => [p.q, i]));
+
+// Daily schedule. Past days are frozen in HISTORY. After that, each day takes the questions that have gone
+// longest without being played (never-played ones first), keeping 7 different categories and spacing out
+// questions about the same artist. A question with `from: N` only joins on puzzle N, so adding questions
+// never changes days that were already played.
+const _sched = { day: 0, last: new Map(), topicDay: new Map(), sets: {} };
+function _markShown(d, idxs) { idxs.forEach(i => { _sched.last.set(i, d); const t = topicOf(i); if (t) _sched.topicDay.set(t, d); }); }
 function dailySet(day) {
-  const RECENT = Math.max(1, Math.floor(CRATE.length / 7) - 3);
-  let queue = _days.queue || [], cycle = _days.cycle || 0;
-  while (_days.length < day) {
-    if (queue.length < 21) queue = queue.concat(shuffled(rng(9973 + 104729 * cycle++)));
-    const recent = new Set(_days.slice(-RECENT).flat()), set = [], cats = new Set();
-    for (let j = 0; j < queue.length && set.length < 7; j++) {
-      const i = queue[j];
-      if (recent.has(i) || set.includes(i) || cats.has(CRATE[i].cat)) continue;
-      cats.add(CRATE[i].cat); set.push(i); queue.splice(j--, 1);
+  const S = _sched, lastHist = Math.max(...Object.keys(HISTORY).map(Number));
+  while (S.day < day) {
+    const d = ++S.day;
+    if (HISTORY[d]) {
+      S.sets[d] = HISTORY[d].map(q => QINDEX.get(q)).filter(i => i !== undefined);
+      _markShown(d, S.sets[d]);
+      _markShown(d, (ALSO_SHOWN[d] || []).map(q => QINDEX.get(q)).filter(i => i !== undefined));
+      continue;
     }
-    for (let j = 0; set.length < 7 && j < queue.length; j++) { const i = queue[j]; if (!set.includes(i) && !recent.has(i)) { set.push(i); queue.splice(j--, 1); } }
-    _days.push(set);
+    const tie = i => rng(d * 100003 + i * 7919)();
+    const pool = CRATE.map((_, i) => i).filter(i => (CRATE[i].from || 0) <= d)
+      .sort((a, b) => (S.last.get(a) ?? -1e9) - (S.last.get(b) ?? -1e9) || tie(a) - tie(b));
+    const set = [], cats = new Set(), topics = new Set();
+    const ok = (i, strict) => !set.includes(i) && !cats.has(CRATE[i].cat) && (!topicOf(i) || (!topics.has(topicOf(i))
+      && (!strict || !(d - (S.topicDay.get(topicOf(i)) ?? -1e9) < TOPIC_GAP))));
+    for (const strict of [true, false]) for (const i of pool) {
+      if (set.length === 7) break;
+      if (ok(i, strict)) { set.push(i); cats.add(CRATE[i].cat); if (topicOf(i)) topics.add(topicOf(i)); }
+    }
+    for (const i of pool) { if (set.length === 7) break; if (!set.includes(i)) set.push(i); }
+    const r = rng(d * 7919 + 1);
+    for (let k = set.length - 1; k > 0; k--) { const j = Math.floor(r() * (k + 1)); [set[k], set[j]] = [set[j], set[k]]; }
+    S.sets[d] = set; _markShown(d, set);
   }
-  _days.queue = queue; _days.cycle = cycle;
-  const order = _days[day - 1].slice(), r = rng(day * 7919 + 1);
-  for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
-  return order;
+  return S.sets[day].slice();
+}
+
+// Jam sessions avoid today's daily questions and anything this device has seen in recent jam sessions.
+const JKEY = "deepcutz-jam-seen";
+function jamSet() {
+  const seen = store.get(JKEY) || [];
+  const exclude = new Set([...dailySet(Math.max(1, dayNo)), ...seen.map(q => QINDEX.get(q)).filter(i => i !== undefined)]);
+  let set = pick7(rng(Date.now() & 0xffffffff), exclude);
+  if (set.length < 7) set = pick7(rng(Date.now() & 0xffffffff), new Set(dailySet(Math.max(1, dayNo))));
+  store.set(JKEY, [...seen, ...set.map(i => CRATE[i].q)].slice(-Math.floor(CRATE.length * 0.7)));
+  return set;
 }
 
 const store = {
@@ -6387,7 +6445,7 @@ function newGame(mode) {
     const saved = store.get(DKEY);
     game = saved && saved.set ? saved : { mode, no: dayNo, set: dailySet(Math.max(1, dayNo)), picks: [], i: 0, revealed: false };
   } else {
-    game = { mode, no: null, set: pick7(rng(Date.now() & 0xffffffff), new Set(dailySet(Math.max(1, dayNo)))), picks: [], i: 0, revealed: false };
+    game = { mode, no: null, set: jamSet(), picks: [], i: 0, revealed: false };
   }
   render();
 }
