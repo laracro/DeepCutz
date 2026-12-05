@@ -72,6 +72,15 @@ header { display: flex; align-items: center; gap: 14px; }
 .brand h1 span { color: var(--accent); }
 .brand p { margin: 4px 0 0; color: var(--muted); font-size: 0.9rem; }
 .mode { margin-left: auto; display: flex; gap: 4px; background: var(--paper); border: 1px solid var(--line); border-radius: 999px; padding: 3px; }
+.sound { flex: none; width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--line); background: var(--paper); font-size: 1rem; cursor: pointer; display: grid; place-items: center; }
+.sound[aria-pressed="true"] { border-color: var(--accent); }
+.sound:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
+.sugg { display: inline-flex; gap: 6px; margin-left: 6px; vertical-align: middle; }
+.btn.mini { padding: 5px 10px; font-size: .82rem; border-radius: 8px; }
+.btn.mini[data-primary] { background: var(--accent); color: var(--accent-ink); }
+@media (max-width: 440px) { header { gap: 10px; } .disc { width: 40px; height: 40px; } .brand h1 { font-size: 1.6rem; } .sound { width: 34px; height: 34px; } .mode button { padding: 6px 7px; } }
+@media (max-width: 380px) { header { gap: 8px; } .disc { width: 34px; height: 34px; } .brand h1 { font-size: 1.35rem; } .mode button { font-size: .72rem; padding: 6px 6px; } }
+.err b { color: var(--ink); }
 .mode button { border: 0; background: none; color: var(--muted); font: 600 0.78rem var(--f-body); padding: 6px 10px; border-radius: 999px; cursor: pointer; }
 .mode button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
 
@@ -225,6 +234,7 @@ footer { color: var(--muted); font-size: 0.8rem; text-align: center; }
       <button id="m-daily" aria-pressed="true">Daily</button>
       <button id="m-free" aria-pressed="false">Jam session</button>
     </div>
+    <button class="sound" id="sound" type="button" aria-pressed="false" aria-label="Sound effects off" title="Sound effects">🔇</button>
   </header>
 
   <div class="strip"><span><span id="catno">DCZ-0001</span><span class="streak" id="streak"></span></span><span>Score <b id="score">0</b> / 700</span></div>
@@ -6308,6 +6318,7 @@ function startTimer(onExpire) {
     const left = Math.max(0, game.deadline - Date.now()), s = Math.ceil(left / 1000);
     const c = $("clock"), b = $("bar"); if (!c) return stopTimer();
     c.textContent = "0:" + String(s).padStart(2, "0");
+    if (s <= 5 && s > 0 && s !== c._tick) { c._tick = s; Sfx.play("tick"); }
     c.classList.toggle("low", s <= 10); b.classList.toggle("low", s <= 10);
     b.style.transform = `scaleX(${left / (LIMIT * 1000)})`;
     if (left <= 0) { stopTimer(); onExpire(); }
@@ -6365,6 +6376,7 @@ const HISTORY = {
   8: ["A part of a guitar","A composer of the Baroque era","A song on Amy Winehouse's Back to Black","A member of the “Million Dollar Quartet”","A song that hit #1 on the Billboard Hot 100 in 2010","A song on Taylor Swift's folklore (including bonus track)","A song on Shakira's Laundry Service"],
   9: ["A Gilbert and Sullivan operetta","A Thelonious Monk composition","A song from Disney's Frozen (2013)","A member of Crosby, Stills, Nash & Young","A member of U2","A song on Dua Lipa's Future Nostalgia","A song on Frank Ocean's Blonde"],
 };
+HISTORY[10] = ["A song on the Beatles' Sgt. Pepper's Lonely Hearts Club Band", "An act that performed at Woodstock in 1969", "A Bad Bunny studio album", "A Kanye West solo studio album", "A song on Beyoncé's Lemonade", "Anyone who has been a member of the Jimi Hendrix Experience", "A traditional Irish instrument"];
 const ALSO_SHOWN = {
   6: ["A song with a day of the week in the title","A song on Billie Eilish's album When We All Fall Asleep, Where Do We Go?","A Metallica studio album","A track on Daft Punk's album Discovery","A song on Fleetwood Mac's Rumours","A member of Led Zeppelin","A member of A Tribe Called Quest","A musical by Andrew Lloyd Webber","A member of the gospel group the Clark Sisters","A Led Zeppelin studio album","A member of Black Sabbath's original lineup","A song that hit #1 on the Billboard Hot 100 in 2000","A song on Taylor Swift's 1989 (including deluxe and vault tracks)"],
 };
@@ -6385,7 +6397,9 @@ const TOPICS = ["Beatles", "Pink Floyd", "Taylor Swift", "Michael Jackson", "Ken
   "Bond", "Bollywood", "Brubeck", "Robert Johnson", "Hendrix", "Genesis", "Velvet Underground", "Grateful Dead", "Carter"];
 const TOPIC_GAP = 5;
 const _topicRe = TOPICS.map(t => [t, new RegExp("(^|[^\\p{L}])" + t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "($|[^\\p{L}])", "u")]);
-const topicOf = i => (CRATE[i]._topic ??= (_topicRe.find(([, re]) => re.test(CRATE[i].q)) || [null])[0]);
+const topicOf = i => (CRATE[i]._topic ??= (CRATE[i].cat === "K-Pop" ? "K-Pop" : (_topicRe.find(([, re]) => re.test(CRATE[i].q)) || [null])[0]));
+// "Who's in the band?" questions make up a third of the pool and feel alike, so a day gets at most one.
+const isMemberQ = i => (CRATE[i]._mem ??= /\bmember|musician who played|rapper with a verse/i.test(CRATE[i].q));
 const QINDEX = new Map(CRATE.map((p, i) => [p.q, i]));
 
 // Daily schedule. Past days are frozen in HISTORY. After that, each day takes the questions that have gone
@@ -6408,7 +6422,7 @@ function dailySet(day) {
     const pool = CRATE.map((_, i) => i).filter(i => (CRATE[i].from || 0) <= d)
       .sort((a, b) => (S.last.get(a) ?? -1e9) - (S.last.get(b) ?? -1e9) || tie(a) - tie(b));
     const set = [], cats = new Set(), topics = new Set();
-    const ok = (i, strict) => !set.includes(i) && !cats.has(CRATE[i].cat) && (!topicOf(i) || (!topics.has(topicOf(i))
+    const ok = (i, strict) => !set.includes(i) && !cats.has(CRATE[i].cat) && !(isMemberQ(i) && set.some(isMemberQ)) && (!topicOf(i) || (!topics.has(topicOf(i))
       && (!strict || !(d - (S.topicDay.get(topicOf(i)) ?? -1e9) < TOPIC_GAP))));
     for (const strict of [true, false]) for (const i of pool) {
       if (set.length === 7) break;
@@ -6484,13 +6498,23 @@ function render() {
     <p class="hintbox" id="hintbox" hidden></p>`;
   const showHint = () => { $("hintbox").innerHTML = `One answer that fits: <code>${esc(maskName(hintFor(p, game.i)))}</code>`; $("hintbox").hidden = false; $("hintbtn").disabled = true; };
   if (game.hinted) showHint();
-  $("hintbtn").addEventListener("click", () => { game.hinted = true; save(); showHint(); $("ans").focus({ preventScroll: true }); });
+  $("hintbtn").addEventListener("click", () => { track("hint"); game.hinted = true; save(); showHint(); $("ans").focus({ preventScroll: true }); });
   const inp = $("ans"); inp.focus({ preventScroll: true });
-  let tries = 0;
+  let tries = 0, suggested = false;
   $("f").addEventListener("submit", e => {
     e.preventDefault();
     const v = inp.value.trim(); if (!v) { $("err").textContent = "Type an answer first."; return; }
     const a = match(p, v);
+    if (!a && !suggested) {
+      const s = suggest(p, v);
+      if (s) {
+        suggested = true; track("suggest-shown");
+        $("err").innerHTML = `Did you mean <b>${esc(s.name.split(" · ")[0])}</b>? <span class="sugg"><button class="btn mini" id="sug-yes" type="button" data-primary>Yes, that</button><button class="btn mini ghost" id="sug-no" type="button">No</button></span>`;
+        $("sug-yes").addEventListener("click", () => { track("suggest-yes"); commit({ input: v, name: s.name, pct: s.pct, pts: s.pts, tier: s.tier }); });
+        $("sug-no").addEventListener("click", () => { track("suggest-no"); $("err").textContent = "Okay, try another answer."; inp.select(); });
+        return;
+      }
+    }
     if (!a) {
       tries++;
       if (tries < 2) { $("err").textContent = `"${v}" isn't on the setlist. Check the spelling, or take it from the top once more.`; inp.select(); return; }
@@ -6498,7 +6522,7 @@ function render() {
     }
     commit({ input: v, name: a.name, pct: a.pct, pts: a.pts, tier: a.tier });
   });
-  $("skip").addEventListener("click", () => commit({ input: "", name: null, pct: 0, pts: 0, tier: "miss" }));
+  $("skip").addEventListener("click", () => { track("skip"); track("q-skip/" + slug(p.q), p.q); commit({ input: "", name: null, pct: 0, pts: 0, tier: "miss" }); });
   if (!game.deadline) { game.deadline = Date.now() + LIMIT * 1000; save(); }
   startTimer(() => {
     const v = inp.value.trim(), a = v && match(p, v);
@@ -6520,7 +6544,7 @@ function renderStart() {
     </ul>
     <div><button class="btn primary big-btn" id="play" type="button">▶ Press play</button></div>`;
   $("play").focus({ preventScroll: true });
-  $("play").addEventListener("click", () => { game.started = true; save(); render(); });
+  $("play").addEventListener("click", () => { track(game.mode === "daily" ? "play-daily" : "play-jam"); Sfx.play("start"); game.started = true; save(); render(); });
 }
 
 function commit(pick) {
@@ -6529,6 +6553,10 @@ function commit(pick) {
   pick.secs = game.deadline ? Math.min(LIMIT, Math.max(0, Math.round((Date.now() - (game.deadline - LIMIT * 1000)) / 1000))) : LIMIT;
   game.deadline = null;
   if (game.hinted) { pick.hint = true; pick.pts = Math.round(pick.pts / 2); game.hinted = false; }
+  const cq = CRATE[game.set[game.i]].q;
+  track("answer-" + pick.tier); if (pick.timeout) track("timeout");
+  if (pick.tier === "miss" && pick.input) track("q-miss/" + slug(cq), cq);
+  Sfx.play("needle");
   $("disc").classList.add("spin");
   game.picks[game.i] = pick; game.revealed = true; save();
   setTimeout(() => { $("disc").classList.remove("spin"); render(); }, 550);
@@ -6590,6 +6618,7 @@ function wireGraph(p) {
 
 // The better the answer, the bigger the reaction: count-up, then a burst of notes.
 function react(pk) {
+  Sfx.play(pk.tier === "miss" ? "scratch" : pk.tier);
   const badge = document.querySelector(".badge"), v = document.querySelector(".verdict");
   if (!badge || reducedMotion()) return;
   if (pk.tier === "miss") {
@@ -6692,6 +6721,7 @@ function wireCard(t) {
   try { document.fonts && document.fonts.ready.then(build); } catch {}
   const fallback = "Press and hold (or right-click) the record to save or copy it.";
   $("copyimg").addEventListener("click", () => {
+    track("copy-image");
     try {
       navigator.clipboard.write([new ClipboardItem({ "image/png": blobP })])
         .then(() => toast.textContent = "Image copied. Paste it anywhere.", () => toast.textContent = fallback);
@@ -6702,9 +6732,86 @@ function wireCard(t) {
       const file = new File([blob], `deepcutz-${game.no || "jam"}.png`, { type: "image/png" });
       if (!navigator.canShare || !navigator.canShare({ files: [file] })) return;
       const b = $("shareimg"); if (!b) return; b.hidden = false;
-      b.addEventListener("click", () => navigator.share({ files: [file], text: shareText(t) }).catch(() => {}));
+      b.addEventListener("click", () => track("share-image") || navigator.share({ files: [file], text: shareText(t) }).catch(() => {}));
     } catch {}
   });
+}
+
+// ---------- "Did you mean…?" ----------
+function levFull(a, b) {
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+// Offers the closest answer when a typed answer is near but not close enough to count.
+function suggest(p, input) {
+  const k = norm(input); if (k.length < 3) return null;
+  let best = null, bs = 1;
+  for (const a of p.answers) for (const key of a.keys) {
+    if (key.length < 3) continue;
+    let s = levFull(k, key) / Math.max(k.length, key.length);
+    if (k.length >= 4 && key.length >= 4 && (key.startsWith(k) || k.startsWith(key) || key.includes(k))) s = Math.min(s, 0.3);
+    if (s < bs) { bs = s; best = a; }
+  }
+  return bs <= 0.34 ? best : null;
+}
+
+// ---------- sound effects (synthesized, off by default) ----------
+const Sfx = {
+  on: false, ctx: null,
+  init() { if (!this.ctx) { try { this.ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch { this.ctx = null; } } return this.ctx; },
+  tone(f, t, dur, type = "sine", g = 0.12) {
+    const c = this.ctx, o = c.createOscillator(), v = c.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t);
+    v.gain.setValueAtTime(0.0001, t); v.gain.exponentialRampToValueAtTime(g, t + 0.01); v.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(v).connect(c.destination); o.start(t); o.stop(t + dur + 0.05);
+  },
+  noise(t, dur, f1, f2, g = 0.2) {
+    const c = this.ctx, n = c.createBufferSource(), buf = c.createBuffer(1, Math.ceil(c.sampleRate * dur), c.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    const bp = c.createBiquadFilter(), v = c.createGain();
+    bp.type = "bandpass"; bp.Q.value = 1.2; bp.frequency.setValueAtTime(f1, t); bp.frequency.exponentialRampToValueAtTime(f2, t + dur);
+    v.gain.setValueAtTime(g, t); v.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    n.buffer = buf; n.connect(bp).connect(v).connect(c.destination); n.start(t);
+  },
+  play(name) {
+    if (!this.on) return; const c = this.init(); if (!c) return;
+    try {
+      if (c.state === "suspended") c.resume();
+      const t = c.currentTime + 0.01;
+      const arp = (fs, step, type = "triangle", g = 0.1) => fs.forEach((f, k) => this.tone(f, t + k * step, 0.45, type, g));
+      ({
+        start: () => arp([392, 523.25, 659.25], 0.07),
+        needle: () => { this.tone(70, t, 0.18, "sine", 0.25); this.noise(t, 0.22, 2500, 1800, 0.05); },
+        scratch: () => { this.noise(t, 0.18, 500, 3200, 0.3); this.noise(t + 0.17, 0.22, 3200, 400, 0.25); },
+        hit: () => this.tone(523.25, t, 0.25, "sine", 0.1),
+        bside: () => arp([523.25, 659.25], 0.08),
+        deep: () => arp([523.25, 659.25, 783.99], 0.08),
+        grail: () => { arp([523.25, 659.25, 783.99, 1046.5, 1318.5], 0.08); this.tone(2093, t + 0.42, 0.8, "sine", 0.05); },
+        tick: () => this.tone(1400, t, 0.04, "square", 0.03),
+      })[name]?.();
+    } catch {}
+  },
+};
+(() => {
+  const b = $("sound"); if (!b) return;
+  const set = on => { Sfx.on = on; b.textContent = on ? "🔊" : "🔇"; b.setAttribute("aria-pressed", on); b.setAttribute("aria-label", on ? "Sound effects on" : "Sound effects off"); };
+  set(!!store.get("deepcutz-sound"));
+  b.addEventListener("click", () => { const on = !Sfx.on; set(on); store.set("deepcutz-sound", on); track(on ? "sound-on" : "sound-off"); if (on) Sfx.play("start"); });
+})();
+
+// ---------- analytics (GoatCounter: privacy-friendly, no cookies) ----------
+// Set this to your GoatCounter code to turn analytics on, e.g. "deepcutz" for https://deepcutz.goatcounter.com
+const GOATCOUNTER = "";
+const slug = s => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 70);
+function track(name, title) { try { window.goatcounter && window.goatcounter.count && window.goatcounter.count({ path: name, title: title || name, event: true }); } catch {} }
+if (GOATCOUNTER && /^https?:$/.test(location.protocol)) {
+  const s = document.createElement("script"); s.async = true; s.src = "https://gc.zgo.at/count.js";
+  s.dataset.goatcounter = `https://${GOATCOUNTER}.goatcounter.com/count`; document.head.appendChild(s);
 }
 
 function rankOf(t) { return t >= 520 ? "Hall of Famer" : t >= 400 ? "Record collector" : t >= 280 ? "Liner-note reader" : t >= 150 ? "Radio regular" : "Top 40 tourist"; }
@@ -6755,7 +6862,9 @@ function renderFinal() {
     }).join("")}</div>
 `;
   wireCard(t);
+  if (!game.tracked) { game.tracked = true; save(); track(game.mode === "daily" ? "finish-daily" : "finish-jam"); if (game.mode === "daily") track("score-" + Math.floor(t / 100) * 100 + "s"); }
   $("copy").addEventListener("click", () => {
+    track("copy-text");
     const done = () => $("toast").textContent = "Copied. Paste it in your group chat.";
     try { navigator.clipboard.writeText(share).then(done, () => $("toast").textContent = share); } catch { $("toast").textContent = share; }
   });
